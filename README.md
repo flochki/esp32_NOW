@@ -108,8 +108,10 @@ Adjust pins in `main/include/app_config.h` if needed.
 | Method | Endpoint | Auth |
 |--------|----------|------|
 | `GET`  | `/api/v1/health` | None |
-| `GET`  | `/api/v1/nodes` | `X-API-Token` header |
-| `POST` | `/api/v1/relays` | `X-API-Token` header |
+| `GET`  | `/api/v1/nodes` | `X-API-Token` when token is configured |
+| `POST` | `/api/v1/relays` | `X-API-Token` when token is configured |
+
+If API token is left blank during provisioning, token authentication is disabled (open access).
 
 `POST /api/v1/relays` JSON body:
 ```json

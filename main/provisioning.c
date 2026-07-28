@@ -78,8 +78,9 @@ static const char PROVISIONING_HTML[] = R"rawliteral(
             <label for="wifi_pass">WiFi Password:</label>
             <input type="password" id="wifi_pass" name="wifi_pass">
 
-            <label for="api_token">API Token (Master only):</label>
+            <label for="api_token">API Token (Master only, optional):</label>
             <input type="text" id="api_token" name="api_token">
+            <p style="font-size: 0.9em; color: #666; margin: 6px 0 0 0;">Leave blank to allow open API access (no token required).</p>
 
             <div class="peer-config">
                 <h3 id="peer-title">Peer Configuration</h3>
@@ -129,6 +130,11 @@ static const char PROVISIONING_HTML[] = R"rawliteral(
             const data = {};
             const numericFields = new Set(['node_id', 'role', 'peer1_node', 'peer2_node']);
             formData.forEach((value, key) => {
+                if (key === 'api_token') {
+                    // Send even when empty so backend can disable auth explicitly.
+                    data[key] = value;
+                    return;
+                }
                 // Only include field if it has a value
                 if (value) {
                     data[key] = numericFields.has(key) ? Number(value) : value;
@@ -230,6 +236,7 @@ static esp_err_t handle_provisioning_submit(httpd_req_t *req) {
     // Clear sensitive fields before applying new ones
     memset(temp_cfg.wifi_ssid, 0, sizeof(temp_cfg.wifi_ssid));
     memset(temp_cfg.wifi_pass, 0, sizeof(temp_cfg.wifi_pass));
+    memset(temp_cfg.api_token, 0, sizeof(temp_cfg.api_token));
 
     cJSON *item;
     item = cJSON_GetObjectItem(root, "node_id");

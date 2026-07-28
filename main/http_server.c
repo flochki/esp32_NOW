@@ -89,6 +89,12 @@ static esp_err_t handle_dashboard(httpd_req_t *req)
 
 static bool http_auth_check(httpd_req_t *req)
 {
+    const char *token = config_store_get_api_token();
+    // Empty token means auth is disabled (open access).
+    if (!token || token[0] == '\0') {
+        return true;
+    }
+
     char auth_header[128] = {0};
     size_t header_len = httpd_req_get_hdr_value_len(req, "X-API-Token");
     if (header_len == 0 || header_len >= sizeof(auth_header)) {
@@ -96,11 +102,6 @@ static bool http_auth_check(httpd_req_t *req)
     }
 
     if (httpd_req_get_hdr_value_str(req, "X-API-Token", auth_header, sizeof(auth_header)) != ESP_OK) {
-        return false;
-    }
-
-    const char *token = config_store_get_api_token();
-    if (!token || token[0] == '\0') {
         return false;
     }
 
