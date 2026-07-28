@@ -1,0 +1,2 @@
+--flash-mode dio --flash-freq 80m --flash-size 16MB
+0x20000 esp32_now_light_controller.bin

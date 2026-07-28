@@ -5,7 +5,10 @@
 #include <string.h>
 
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -13,6 +16,19 @@
 
 static const char *TAG = "config_store";
 static app_runtime_config_t s_cfg;
+
+#define DOUBLE_RESET_MAGIC 0xD0B1E5E7UL
+
+#if APP_DOUBLE_RESET_ENABLED
+RTC_NOINIT_ATTR static uint32_t s_double_reset_magic;
+static esp_timer_handle_t s_double_reset_clear_timer;
+
+static void double_reset_clear_timer_cb(void *arg)
+{
+    (void)arg;
+    s_double_reset_magic = 0;
+}
+#endif
 
 static bool parse_mac_string(const char *mac_str, uint8_t out_mac[6])
 {
@@ -45,6 +61,46 @@ esp_err_t config_store_init(void)
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
+
+#if APP_DOUBLE_RESET_ENABLED
+    if (err == ESP_OK) {
+        if (s_double_reset_magic == DOUBLE_RESET_MAGIC) {
+            ESP_LOGW(TAG, "Double reset detected. Erasing NVS app config...");
+            s_double_reset_magic = 0;
+
+            nvs_handle_t handle;
+            if (nvs_open("app_cfg", NVS_READWRITE, &handle) == ESP_OK) {
+                nvs_erase_all(handle);
+                nvs_commit(handle);
+                nvs_close(handle);
+            }
+
+            ESP_LOGW(TAG, "Config erased by double reset. Rebooting...");
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        }
+
+        s_double_reset_magic = DOUBLE_RESET_MAGIC;
+
+        if (!s_double_reset_clear_timer) {
+            const esp_timer_create_args_t timer_args = {
+                .callback = double_reset_clear_timer_cb,
+                .arg = NULL,
+                .dispatch_method = ESP_TIMER_TASK,
+                .name = "dblrst_clr",
+                .skip_unhandled_events = true,
+            };
+            if (esp_timer_create(&timer_args, &s_double_reset_clear_timer) != ESP_OK) {
+                s_double_reset_clear_timer = NULL;
+            }
+        }
+
+        if (s_double_reset_clear_timer) {
+            esp_timer_stop(s_double_reset_clear_timer);
+            esp_timer_start_once(s_double_reset_clear_timer, (uint64_t)APP_DOUBLE_RESET_WINDOW_MS * 1000ULL);
+        }
+    }
+#endif
 
     return err;
 }
@@ -242,7 +298,11 @@ void config_store_check_factory_reset(void)
     };
     gpio_config(&io_conf);
 
-    if (gpio_get_level(APP_FACTORY_RESET_GPIO) == 0) {
+    int level = gpio_get_level(APP_FACTORY_RESET_GPIO);
+    ESP_LOGI(TAG, "Factory reset check pin=%d level=%d hold_ms=%d",
+             APP_FACTORY_RESET_GPIO, level, APP_FACTORY_RESET_HOLD_MS);
+
+    if (level == 0) {
         ESP_LOGW(TAG, "Factory reset GPIO held low, checking hold time...");
         vTaskDelay(pdMS_TO_TICKS(APP_FACTORY_RESET_HOLD_MS));
 

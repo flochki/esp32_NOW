@@ -1,0 +1,6 @@
+-mlongcalls
+-fno-builtin-memcpy
+-fno-builtin-memset
+-fno-builtin-bzero
+"-specs=/Users/urimveselaj/Documents/esp32_NOW/build/specs/picolibc.specs"
+-fno-rtti

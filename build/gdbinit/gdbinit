@@ -1,0 +1,2 @@
+source /Users/urimveselaj/Documents/esp32_NOW/build/gdbinit/symbols
+source /Users/urimveselaj/Documents/esp32_NOW/build/gdbinit/connect

@@ -43,13 +43,17 @@ On a fresh device (or after erasing NVS), the firmware will detect that it is un
 
 To reset a device back to provisioning mode without serial connection:
 
-1. **Power off** the device
-2. **Connect GPIO 32 to GND** (use a jumper wire or button)
-3. **Power on** while keeping GPIO 32 grounded
-4. **Hold for 3 seconds** until you see the factory reset log message
-5. Device will erase its configuration and reboot into provisioning mode
+1. Power on the device normally
+2. Connect factory reset pin GPIO14 to GND
+3. Keep GPIO14 low for 3 seconds
+4. Device will erase its configuration and reboot into provisioning mode
 
-Note: Factory-reset-at-boot can be disabled in firmware with `APP_FACTORY_RESET_ENABLED` in `main/include/app_config.h`.
+Factory reset settings are in `main/include/app_config.h`:
+- `APP_FACTORY_RESET_GPIO` (currently `14`)
+- `APP_FACTORY_RESET_ENABLED` (currently `1`)
+- `APP_FACTORY_RESET_HOLD_MS` (currently `3000`)
+
+Double-reset is currently disabled (`APP_DOUBLE_RESET_ENABLED=0`).
 
 Alternatively, erase via serial: `idf.py -p COMx erase-flash` then reflash.
 
@@ -156,7 +160,7 @@ idf.py -p COMx flash monitor
 
 ### Erase and re-provision
 **Via factory reset (no serial needed):**
-- Connect GPIO 0 to GND, power on, hold 3 seconds
+- Pull GPIO14 to GND for at least 3 seconds during boot
 
 **Via serial:**
 ```shell

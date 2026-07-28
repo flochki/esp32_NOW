@@ -21,7 +21,7 @@ idf_component_register(
         esp_event
         esp_http_server
         nvs_flash
-        json
+        espressif__cjson
     PRIV_REQUIRES
         wpa_supplicant)
 

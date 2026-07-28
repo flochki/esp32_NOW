@@ -24,13 +24,18 @@
 #define APP_TOUCH_ACTIVE_LOW 1
 
 
-#define APP_FACTORY_RESET_GPIO 32
+#define APP_FACTORY_RESET_GPIO 14
 
 // Set to 1 to enable boot-time factory reset pin check.
 // Keep disabled if reset pin is not wired with a stable pull-up/button.
-#define APP_FACTORY_RESET_ENABLED 0
+#define APP_FACTORY_RESET_ENABLED 1
 
 #define APP_FACTORY_RESET_HOLD_MS 3000
+
+// Double-reset detection (onboard EN/RESET button):
+// press reset twice within this window to erase app config.
+#define APP_DOUBLE_RESET_ENABLED 0
+#define APP_DOUBLE_RESET_WINDOW_MS 8000
 
 typedef enum {
     ROLE_PEER = 0,
