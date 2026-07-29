@@ -29,23 +29,14 @@ static const gpio_num_t relay_gpio_map[APP_MAX_RELAYS] = {
 
 esp_err_t relay_driver_init(void)
 {
-    gpio_config_t io_cfg = {
-        .pin_bit_mask = 0,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-
-    for (int i = 0; i < APP_MAX_RELAYS; ++i) {
-        io_cfg.pin_bit_mask |= (1ULL << relay_gpio_map[i]);
-    }
-
-    ESP_RETURN_ON_ERROR(gpio_config(&io_cfg), TAG, "relay gpio config failed");
-
     s_relay_mask = 0;
     for (int i = 0; i < APP_MAX_RELAYS; ++i) {
-        gpio_set_level(relay_gpio_map[i], relay_level_for_state(false));
+        gpio_num_t pin = relay_gpio_map[i];
+        // Preload OFF level before switching pin to output to minimize power-up glitches.
+        ESP_RETURN_ON_ERROR(gpio_reset_pin(pin), TAG, "gpio_reset_pin failed");
+        ESP_RETURN_ON_ERROR(gpio_set_level(pin, relay_level_for_state(false)), TAG, "gpio_set_level preload failed");
+        ESP_RETURN_ON_ERROR(gpio_set_direction(pin, GPIO_MODE_OUTPUT), TAG, "gpio_set_direction failed");
+        ESP_RETURN_ON_ERROR(gpio_set_pull_mode(pin, GPIO_FLOATING), TAG, "gpio_set_pull_mode failed");
     }
 
     ESP_LOGI(TAG, "relay driver initialized (active_%s)",
