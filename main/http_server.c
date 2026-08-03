@@ -35,16 +35,19 @@ static const char DASHBOARD_HTML[] =
     "<!doctype html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>ESP32 Relay Dashboard</title>"
-    "<style>body{font-family:Arial,sans-serif;margin:16px}"
-    ".row{display:flex;gap:8px;align-items:center;margin:8px 0}"
-    ".grid{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:8px}"
-    "button{padding:8px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;cursor:pointer}"
+    "<style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;margin:16px;max-width:900px}"
+    ".row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}"
+    "#token{flex:1 1 200px;min-width:0;padding:8px}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}"
+    "button{padding:10px 8px;border:1px solid #ccc;border-radius:6px;background:#f5f5f5;cursor:pointer;font-size:14px}"
     "button.on{background:#c8f7c5} button.off{background:#ffd1d1}"
-    "h2{margin-top:20px} .muted{color:#666;font-size:12px}</style></head><body>"
+    "h2{margin-top:20px;word-break:break-word} .muted{color:#666;font-size:12px}"
+    "@media (max-width:480px){body{margin:10px}.grid{grid-template-columns:repeat(auto-fill,minmax(90px,1fr))}}"
+    "</style></head><body>"
     "<h1>ESP32-S3 Relays</h1>"
-    "<div class='row'><label>API Token</label><input id='token' type='password' style='min-width:260px'>"
+    "<div class='row'><label>API Token</label><input id='token' type='password'>"
     "<button onclick='refreshNodes()'>Refresh</button>"
-    "<a href='/settings' style='margin-left:12px'>Change Settings</a></div>"
+    "<a href='/settings'>Change Settings</a></div>"
     "<div class='muted'>Dashboard calls master API endpoints. Token is sent only in request headers.</div>"
     "<div id='nodes'></div>"
     "<script>"
@@ -79,7 +82,8 @@ static const char DASHBOARD_HTML[] =
     "    const on=relayOn(n.relay_mask,i);"
     "    const b=document.createElement('button');"
     "    b.className=on?'on':'off';"
-    "    b.textContent=`R${i+1}: ${on?'ON':'OFF'}`;"
+    "    const label=(n.relay_names&&n.relay_names[i])?n.relay_names[i]:`R${i+1}`;"
+    "    b.textContent=label;"
     "    b.onclick=()=>toggle(n.node_id,i,on);"
     "    grid.appendChild(b);"
     "   }"
@@ -276,19 +280,37 @@ static esp_err_t handle_settings_page(httpd_req_t *req)
         }
     }
 
-    char *body = (char *)calloc(1, 6144);
+    char relay_names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN];
+    config_store_load_relay_names(target_node_id, relay_names);
+
+    char button_rows[3072] = {0};
+    size_t button_rows_off = 0;
+    for (int i = 0; i < APP_MAX_RELAYS && button_rows_off < sizeof(button_rows); ++i) {
+        int written = snprintf(button_rows + button_rows_off, sizeof(button_rows) - button_rows_off,
+                                "<label for='btn_name_%d'>Button %d name:</label>"
+                                "<input id='btn_name_%d' name='btn_name_%d' type='text' maxlength='%d' placeholder='R%d' value='%s'>",
+                                i, i + 1, i, i, APP_RELAY_NAME_MAX_LEN - 1, i + 1, relay_names[i]);
+        if (written > 0) {
+            button_rows_off += (size_t)written;
+        }
+    }
+
+    const size_t body_size = 6144 + sizeof(button_rows);
+    char *body = (char *)calloc(1, body_size);
     if (!body) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
     }
-    snprintf(body, 6144,
+    snprintf(body, body_size,
              "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
              "<title>ESP32 Settings</title>"
-             "<style>body{font-family:Arial,sans-serif;margin:20px;background:#f4f4f4}"
-             ".card{background:#fff;padding:20px;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);max-width:560px;margin:auto}"
+             "<style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;margin:20px;background:#f4f4f4}"
+             ".card{background:#fff;padding:20px;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);max-width:560px;margin:0 auto}"
              "form{display:flex;flex-direction:column}label{margin-top:10px;font-weight:bold}"
-             "input,select{padding:10px;margin-top:5px;border-radius:4px;border:1px solid #ddd}"
-             "button{padding:12px;margin-top:20px;background:#007bff;color:#fff;border:none;cursor:pointer;border-radius:4px;font-size:16px}"
-             "button:hover{background:#0056b3}.muted{font-size:0.9em;color:#666;margin:6px 0 0 0}</style></head><body>"
+             "input,select{padding:10px;margin-top:5px;border-radius:4px;border:1px solid #ddd;width:100%%;font-size:16px}"
+             "button{padding:12px;margin-top:20px;background:#007bff;color:#fff;border:none;cursor:pointer;border-radius:4px;font-size:16px;width:100%%}"
+             "button:hover{background:#0056b3}.muted{font-size:0.9em;color:#666;margin:6px 0 0 0}"
+             "@media (max-width:480px){body{margin:10px}.card{padding:14px}}"
+             "</style></head><body>"
              "<div class='card'><h1>%s</h1><p class='muted'>%s</p>"
              "<p class='muted'><a href='/'>← Back to dashboard</a></p>"
              "<form id='settings-form'>"
@@ -311,6 +333,10 @@ static esp_err_t handle_settings_page(httpd_req_t *req)
              "<label for='peer2_mac'>Peer 2 MAC:</label><input id='peer2_mac' name='peer2_mac' type='text' placeholder='AA:BB:CC:DD:EE:FF' value='%s'>"
              "</div></div>"
              "<button type='submit'>%s</button></form></div>"
+             "<div class='card' style='margin-top:16px'><h1>Button Names</h1>"
+             "<p class='muted'>Custom labels shown on the dashboard for this node's relay buttons. Leave blank to show the default R# label. Saved instantly, no reboot needed.</p>"
+             "<form id='button-names-form'>%s"
+             "<button type='submit'>Save Button Names</button></form></div>"
              "<script>"
              "const IS_REMOTE=%s;"
              "const TARGET_NODE=%u;"
@@ -349,6 +375,13 @@ static esp_err_t handle_settings_page(httpd_req_t *req)
              " const data=await r.json();"
              " alert(data.reboot?'Settings saved. The device will reboot.':'Settings saved.');});"
              "});"
+             "document.getElementById('button-names-form').addEventListener('submit', function(e){e.preventDefault();"
+             "const names=[];"
+             "for(let i=0;i<%d;i++){names.push(document.getElementById('btn_name_'+i).value);}"
+             "fetch('/api/v1/button_names',{method:'POST',headers:{'Content-Type':'application/json'},"
+             "body:JSON.stringify({node_id:TARGET_NODE,names:names})})"
+             ".then(r=>{if(!r.ok){alert('Failed to save button names.');return;} alert('Button names saved.');});"
+             "});"
              "</script></body></html>",
              is_remote ? "Push Settings to Peer" : "Device Settings",
              is_remote ? "Send new configuration to this peer over ESP-NOW. Fields are blank because the master can't see a peer's current values."
@@ -365,8 +398,10 @@ static esp_err_t handle_settings_page(httpd_req_t *req)
              peer2_node,
              peer2_mac,
              is_remote ? "Send to Peer" : "Save & Reboot",
+             button_rows,
              is_remote ? "true" : "false",
-             (unsigned)target_node_id);
+             (unsigned)target_node_id,
+             APP_MAX_RELAYS);
 
     httpd_resp_set_type(req, "text/html");
     esp_err_t err = httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
@@ -443,6 +478,80 @@ static esp_err_t handle_settings_submit(httpd_req_t *req)
         esp_restart();
     }
     return ESP_OK;
+}
+
+static esp_err_t handle_button_names_submit(httpd_req_t *req)
+{
+    int content_len = req->content_len;
+    if (content_len <= 0 || content_len > 4096) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid payload size");
+    }
+
+    char *buf = (char *)calloc(1, (size_t)content_len + 1);
+    if (!buf) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+    }
+
+    int total = 0;
+    int remaining = content_len;
+    while (remaining > 0) {
+        int read_len = httpd_req_recv(req, buf + total, remaining);
+        if (read_len <= 0) {
+            free(buf);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "payload read failed");
+        }
+        total += read_len;
+        remaining -= read_len;
+    }
+    buf[total] = '\0';
+
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (!root) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+    }
+
+    cJSON *node_id_json = cJSON_GetObjectItem(root, "node_id");
+    cJSON *names_json = cJSON_GetObjectItem(root, "names");
+    if (!cJSON_IsNumber(node_id_json) || !cJSON_IsArray(names_json)) {
+        cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "node_id and names are required");
+    }
+
+    uint8_t node_id = (uint8_t)node_id_json->valueint;
+    if (node_id == 0 || node_id > APP_MAX_NODES) {
+        cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid node_id");
+    }
+
+    char names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN] = {0};
+    int idx = 0;
+    cJSON *name_item = NULL;
+    cJSON_ArrayForEach(name_item, names_json)
+    {
+        if (idx >= APP_MAX_RELAYS) {
+            break;
+        }
+        if (cJSON_IsString(name_item)) {
+            strncpy(names[idx], name_item->valuestring, sizeof(names[idx]) - 1);
+        }
+        idx++;
+    }
+    cJSON_Delete(root);
+
+    esp_err_t save_err = config_store_save_relay_names(node_id, names);
+    if (save_err != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to save button names");
+    }
+
+    cJSON *resp = cJSON_CreateObject();
+    if (!resp) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+    }
+    cJSON_AddStringToObject(resp, "status", "saved");
+    esp_err_t err = send_json(req, resp);
+    cJSON_Delete(resp);
+    return err;
 }
 
 static esp_err_t handle_peer_config_submit(httpd_req_t *req)
@@ -640,12 +749,19 @@ static esp_err_t handle_get_nodes(httpd_req_t *req)
             }
         }
 
+        char relay_names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN];
+        config_store_load_relay_names(id, relay_names);
+
         cJSON *n = cJSON_CreateObject();
         cJSON_AddNumberToObject(n, "node_id", id);
         cJSON_AddNumberToObject(n, "relay_mask", mask);
         cJSON_AddNumberToObject(n, "last_seen_ms", last_seen);
         cJSON_AddStringToObject(n, "mac", mac_str);
         cJSON_AddBoolToObject(n, "is_local", id == local_node_id);
+        cJSON *names_arr = cJSON_AddArrayToObject(n, "relay_names");
+        for (int i = 0; i < APP_MAX_RELAYS; ++i) {
+            cJSON_AddItemToArray(names_arr, cJSON_CreateString(relay_names[i]));
+        }
         cJSON_AddItemToArray(nodes, n);
     }
 
@@ -735,7 +851,7 @@ esp_err_t http_server_start(void)
     }
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 10;
+    config.max_uri_handlers = 11;
     config.stack_size = 8192;
 
     ESP_RETURN_ON_ERROR(httpd_start(&s_server, &config), TAG, "httpd_start failed");
@@ -789,6 +905,13 @@ esp_err_t http_server_start(void)
         .user_ctx = NULL,
     };
 
+    httpd_uri_t button_names_uri = {
+        .uri = "/api/v1/button_names",
+        .method = HTTP_POST,
+        .handler = handle_button_names_submit,
+        .user_ctx = NULL,
+    };
+
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &dashboard_uri), TAG, "register dashboard uri failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &health_uri), TAG, "register health uri failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &nodes_uri), TAG, "register nodes uri failed");
@@ -796,6 +919,7 @@ esp_err_t http_server_start(void)
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &settings_page_uri), TAG, "register settings page uri failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &settings_submit_uri), TAG, "register settings submit uri failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &peer_config_uri), TAG, "register peer config uri failed");
+    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &button_names_uri), TAG, "register button names uri failed");
 
     ESP_LOGI(TAG, "HTTP server started");
     return ESP_OK;

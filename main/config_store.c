@@ -341,6 +341,61 @@ const char *config_store_get_api_token(void)
     return s_cfg.api_token;
 }
 
+esp_err_t config_store_load_relay_names(uint8_t node_id, char names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN])
+{
+    if (!names || node_id == 0 || node_id > APP_MAX_NODES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(names, 0, APP_MAX_RELAYS * APP_RELAY_NAME_MAX_LEN);
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("app_cfg", NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return ESP_OK;
+    }
+
+    char key[24] = {0};
+    snprintf(key, sizeof(key), "rlynm%u", (unsigned)node_id);
+
+    size_t len = APP_MAX_RELAYS * APP_RELAY_NAME_MAX_LEN;
+    nvs_get_blob(handle, key, names, &len);
+
+    nvs_close(handle);
+    return ESP_OK;
+}
+
+esp_err_t config_store_save_relay_names(uint8_t node_id, const char names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN])
+{
+    if (!names || node_id == 0 || node_id > APP_MAX_NODES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("app_cfg", NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    char key[24] = {0};
+    snprintf(key, sizeof(key), "rlynm%u", (unsigned)node_id);
+
+    err = nvs_set_blob(handle, key, names, APP_MAX_RELAYS * APP_RELAY_NAME_MAX_LEN);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "relay names saved for node=%u", (unsigned)node_id);
+    } else {
+        ESP_LOGE(TAG, "relay names save failed: %s", esp_err_to_name(err));
+    }
+
+    return err;
+}
+
 void config_store_check_factory_reset(void)
 {
     gpio_config_t io_conf = {

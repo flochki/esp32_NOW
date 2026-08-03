@@ -8,6 +8,7 @@
 #define APP_MAX_TOUCH_PADS 16
 #define APP_MAX_PEERS 8
 #define APP_TOKEN_MAX_LEN 64
+#define APP_RELAY_NAME_MAX_LEN 20
 
 // Most 16-channel relay modules are active-low (IN=0 turns relay ON).
 #define APP_RELAY_ACTIVE_LOW 1

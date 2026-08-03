@@ -30,3 +30,8 @@ esp_err_t config_store_save_peers(const peer_entry_t *peers, size_t count);
 esp_err_t config_store_load_peers(peer_entry_t *peers, size_t max_peers, size_t *out_count);
 const char *config_store_get_api_token(void);
 void config_store_check_factory_reset(void);
+
+// Custom display names for a node's relay buttons, shown on the master's dashboard.
+// These are stored locally on the master only and never transmitted to peers.
+esp_err_t config_store_load_relay_names(uint8_t node_id, char names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN]);
+esp_err_t config_store_save_relay_names(uint8_t node_id, const char names[APP_MAX_RELAYS][APP_RELAY_NAME_MAX_LEN]);
