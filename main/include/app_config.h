@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define APP_MAX_NODES 3
@@ -48,4 +49,10 @@ typedef struct {
     char wifi_ssid[33];
     char wifi_pass[65];
     char api_token[APP_TOKEN_MAX_LEN];
+    // Fixed 2.4GHz channel (1-13) the router is locked to. The master's
+    // radio follows the AP's real channel automatically on connect; peers
+    // never associate to an AP, so they need this to know which channel to
+    // sit on for ESP-NOW to reach the master at all.
+    uint8_t wifi_channel;
+    bool provisioned;
 } app_runtime_config_t;

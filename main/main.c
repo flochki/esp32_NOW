@@ -3,6 +3,7 @@
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
@@ -33,6 +34,7 @@ static TickType_t s_next_wifi_retry_tick = 0;
 static TickType_t s_next_heartbeat_tick = 0;
 static char s_wifi_ssid[33] = {0};
 static char s_wifi_pass[65] = {0};
+static uint8_t s_wifi_channel = 0;
 
 static void master_wifi_connect_with_log(const char *reason)
 {
@@ -70,6 +72,18 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         s_wifi_connected = true;
         ESP_LOGI(TAG, "Master Wi-Fi connected, got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+
+        uint8_t actual_channel = 0;
+        wifi_second_chan_t second_channel = WIFI_SECOND_CHAN_NONE;
+        if (s_wifi_channel != 0 && esp_wifi_get_channel(&actual_channel, &second_channel) == ESP_OK &&
+            actual_channel != s_wifi_channel) {
+            ESP_LOGW(TAG,
+                     "Router is on channel %u but the configured Wi-Fi Channel setting is %u; "
+                     "peers pinned to %u won't reach this master over ESP-NOW. Update the Wi-Fi "
+                     "Channel setting (or lock the router to channel %u) so they match.",
+                     (unsigned)actual_channel, (unsigned)s_wifi_channel, (unsigned)s_wifi_channel,
+                     (unsigned)actual_channel);
+        }
     }
 }
 
@@ -81,6 +95,7 @@ static esp_err_t wifi_init_sta(const app_runtime_config_t *cfg)
     s_next_wifi_retry_tick = 0;
     strncpy(s_wifi_ssid, cfg->wifi_ssid, sizeof(s_wifi_ssid) - 1);
     strncpy(s_wifi_pass, cfg->wifi_pass, sizeof(s_wifi_pass) - 1);
+    s_wifi_channel = cfg->wifi_channel;
 
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "esp_netif_init failed");
     ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "event loop create failed");
@@ -106,9 +121,104 @@ static esp_err_t wifi_init_sta(const app_runtime_config_t *cfg)
         s_next_wifi_retry_tick = xTaskGetTickCount() + pdMS_TO_TICKS(WIFI_RETRY_INTERVAL_MS);
     } else if (s_is_master) {
         ESP_LOGW(TAG, "Master Wi-Fi SSID is not configured; skipping connection attempts");
+    } else if (s_wifi_channel >= 1 && s_wifi_channel <= 13) {
+        // Peers never associate to an AP, so nothing else would put them on
+        // the same channel as the master. Pin it explicitly here instead.
+        esp_err_t chan_err = esp_wifi_set_channel(s_wifi_channel, WIFI_SECOND_CHAN_NONE);
+        if (chan_err == ESP_OK) {
+            ESP_LOGI(TAG, "Peer pinned to Wi-Fi channel %u for ESP-NOW", (unsigned)s_wifi_channel);
+        } else {
+            ESP_LOGW(TAG, "Failed to set Wi-Fi channel %u: err=0x%x", (unsigned)s_wifi_channel, (unsigned)chan_err);
+        }
+    } else {
+        ESP_LOGW(TAG, "No Wi-Fi Channel configured; peer will sit on its default channel and may not reach the master over ESP-NOW");
     }
 
     return ESP_OK;
+}
+
+static void on_config_push(const uint8_t *mac, const protocol_config_frame_t *frame)
+{
+    (void)mac;
+
+    app_runtime_config_t cur_cfg;
+    config_store_load(&cur_cfg);
+
+    if (frame->target_node != cur_cfg.node_id) {
+        return;
+    }
+
+    bool auth_bootstrap = (cur_cfg.api_token[0] == '\0' || strcmp(cur_cfg.api_token, APP_DEFAULT_API_TOKEN) == 0);
+    if (!auth_bootstrap && strcmp(frame->api_token, cur_cfg.api_token) != 0) {
+        ESP_LOGW(TAG, "Rejected config push from node=%u: API token mismatch", frame->source_node);
+        return;
+    }
+
+    config_store_update_t update = {
+        .has_api_token = true,
+    };
+    strncpy(update.api_token, frame->api_token, sizeof(update.api_token) - 1);
+
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_NODE_ID) {
+        update.has_node_id = true;
+        update.node_id = frame->new_node_id;
+    }
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_ROLE) {
+        update.has_role = true;
+        update.role = (frame->new_role == (uint8_t)ROLE_MASTER) ? ROLE_MASTER : ROLE_PEER;
+    }
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_WIFI_SSID) {
+        update.has_wifi_ssid = true;
+        strncpy(update.wifi_ssid, frame->wifi_ssid, sizeof(update.wifi_ssid) - 1);
+    }
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_WIFI_PASS) {
+        update.has_wifi_pass = true;
+        strncpy(update.wifi_pass, frame->wifi_pass, sizeof(update.wifi_pass) - 1);
+    }
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_WIFI_CHANNEL) {
+        update.has_wifi_channel = true;
+        update.wifi_channel = frame->new_wifi_channel;
+    }
+
+    bool needs_reboot = false;
+    esp_err_t err = config_store_apply_update(&update, &needs_reboot);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to apply pushed config: err=0x%x", (unsigned)err);
+        return;
+    }
+
+    if (frame->fields_present & PROTOCOL_CONFIG_FIELD_PEERS) {
+        peer_entry_t peers[APP_MAX_PEERS] = {0};
+        size_t peer_count = 0;
+        for (size_t i = 0; i < frame->peer_count && i < 2; ++i) {
+            if (frame->peer_node[i] == 0 || frame->peer_node[i] > APP_MAX_NODES) {
+                continue;
+            }
+            peers[peer_count].node_id = frame->peer_node[i];
+            memcpy(peers[peer_count].mac, frame->peer_mac[i], 6);
+            peer_count++;
+        }
+        config_store_save_peers(peers, peer_count);
+
+        if (!needs_reboot) {
+            for (size_t i = 0; i < peer_count; ++i) {
+                espnow_add_peer(peers[i].mac, peers[i].node_id);
+            }
+        }
+    }
+
+    protocol_frame_t ack = protocol_make_ack(espnow_get_local_node_id(), frame->source_node, frame->command_id, 0);
+    uint8_t peer_mac[6] = {0};
+    if (espnow_find_peer_mac(frame->source_node, peer_mac)) {
+        espnow_send_cmd(peer_mac, &ack);
+    }
+
+    ESP_LOGI(TAG, "Applied config push from node=%u (reboot=%d)", frame->source_node, (int)needs_reboot);
+
+    if (needs_reboot) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        esp_restart();
+    }
 }
 
 static void onboard_led_off(void)
@@ -177,6 +287,7 @@ void app_main(void)
 
     ESP_ERROR_CHECK(wifi_init_sta(&app_cfg));
     ESP_ERROR_CHECK(espnow_link_init(app_cfg.node_id, state_manager_on_rx_frame));
+    espnow_link_set_config_handler(on_config_push);
 
     // Load and register configured peers
     peer_entry_t peers[APP_MAX_PEERS];

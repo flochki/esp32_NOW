@@ -117,6 +117,7 @@ esp_err_t config_store_load(app_runtime_config_t *cfg)
     strncpy(s_cfg.wifi_ssid, APP_DEFAULT_WIFI_SSID, sizeof(s_cfg.wifi_ssid) - 1);
     strncpy(s_cfg.wifi_pass, APP_DEFAULT_WIFI_PASS, sizeof(s_cfg.wifi_pass) - 1);
     strncpy(s_cfg.api_token, APP_DEFAULT_API_TOKEN, sizeof(s_cfg.api_token) - 1);
+    s_cfg.wifi_channel = 1;
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open("app_cfg", NVS_READONLY, &handle);
@@ -138,6 +139,12 @@ esp_err_t config_store_load(app_runtime_config_t *cfg)
 
         len = sizeof(s_cfg.api_token);
         nvs_get_str(handle, "api_token", s_cfg.api_token, &len);
+
+        nvs_get_u8(handle, "wifi_channel", &s_cfg.wifi_channel);
+
+        uint8_t provisioned = 0;
+        nvs_get_u8(handle, "provisioned", &provisioned);
+        s_cfg.provisioned = (provisioned != 0);
 
         nvs_close(handle);
     } else {
@@ -166,18 +173,65 @@ esp_err_t config_store_save(const app_runtime_config_t *cfg)
     ESP_ERROR_CHECK(nvs_set_str(handle, "wifi_ssid", cfg->wifi_ssid));
     ESP_ERROR_CHECK(nvs_set_str(handle, "wifi_pass", cfg->wifi_pass));
     ESP_ERROR_CHECK(nvs_set_str(handle, "api_token", cfg->api_token));
+    ESP_ERROR_CHECK(nvs_set_u8(handle, "wifi_channel", cfg->wifi_channel));
+    ESP_ERROR_CHECK(nvs_set_u8(handle, "provisioned", 1));
 
     err = nvs_commit(handle);
     nvs_close(handle);
 
     if (err == ESP_OK) {
         s_cfg = *cfg;
+        s_cfg.provisioned = true;
         ESP_LOGI(TAG, "config saved to NVS");
     } else {
         ESP_LOGE(TAG, "nvs_commit failed: %s", esp_err_to_name(err));
     }
 
     return err;
+}
+
+esp_err_t config_store_apply_update(const config_store_update_t *update, bool *out_needs_reboot)
+{
+    if (!update) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    app_runtime_config_t old_cfg;
+    config_store_load(&old_cfg);
+
+    app_runtime_config_t new_cfg = old_cfg;
+
+    if (update->has_node_id) {
+        new_cfg.node_id = update->node_id;
+    }
+    if (update->has_role) {
+        new_cfg.role = update->role;
+    }
+    if (update->has_wifi_ssid) {
+        strncpy(new_cfg.wifi_ssid, update->wifi_ssid, sizeof(new_cfg.wifi_ssid) - 1);
+        new_cfg.wifi_ssid[sizeof(new_cfg.wifi_ssid) - 1] = '\0';
+    }
+    if (update->has_wifi_pass) {
+        strncpy(new_cfg.wifi_pass, update->wifi_pass, sizeof(new_cfg.wifi_pass) - 1);
+        new_cfg.wifi_pass[sizeof(new_cfg.wifi_pass) - 1] = '\0';
+    }
+    if (update->has_api_token) {
+        strncpy(new_cfg.api_token, update->api_token, sizeof(new_cfg.api_token) - 1);
+        new_cfg.api_token[sizeof(new_cfg.api_token) - 1] = '\0';
+    }
+    if (update->has_wifi_channel) {
+        new_cfg.wifi_channel = update->wifi_channel;
+    }
+
+    if (out_needs_reboot) {
+        *out_needs_reboot = (new_cfg.node_id != old_cfg.node_id) ||
+                             (new_cfg.role != old_cfg.role) ||
+                             (strcmp(new_cfg.wifi_ssid, old_cfg.wifi_ssid) != 0) ||
+                             (strcmp(new_cfg.wifi_pass, old_cfg.wifi_pass) != 0) ||
+                             (new_cfg.wifi_channel != old_cfg.wifi_channel);
+    }
+
+    return config_store_save(&new_cfg);
 }
 
 esp_err_t config_store_save_peers(const peer_entry_t *peers, size_t count)

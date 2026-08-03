@@ -45,3 +45,28 @@ protocol_frame_t protocol_make_ack(uint8_t source_node, uint8_t target_node, uin
 
     return ack;
 }
+
+size_t protocol_encode_config_cmd(const protocol_config_frame_t *frame, uint8_t *out, size_t out_len)
+{
+    if (!frame || !out || out_len < sizeof(protocol_config_frame_t)) {
+        return 0;
+    }
+
+    memcpy(out, frame, sizeof(protocol_config_frame_t));
+    return sizeof(protocol_config_frame_t);
+}
+
+bool protocol_decode_config_cmd(const uint8_t *data, size_t data_len, protocol_config_frame_t *out)
+{
+    if (!data || !out || data_len < sizeof(protocol_config_frame_t)) {
+        return false;
+    }
+
+    memcpy(out, data, sizeof(protocol_config_frame_t));
+
+    if (out->magic != PROTOCOL_MAGIC || out->version != PROTOCOL_VERSION) {
+        return false;
+    }
+
+    return true;
+}

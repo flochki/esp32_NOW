@@ -72,28 +72,36 @@ static const char PROVISIONING_HTML[] = R"rawliteral(
                 <option value="1">Master</option>
             </select>
 
-            <label for="wifi_ssid">WiFi SSID:</label>
-            <input type="text" id="wifi_ssid" name="wifi_ssid" required>
+            <label for="wifi_channel">Wi-Fi Channel (1-13):</label>
+            <input type="number" id="wifi_channel" name="wifi_channel" min="1" max="13" value="1" required>
+            <p style="font-size: 0.9em; color: #666; margin: 6px 0 0 0;">Must match your router's fixed 2.4GHz channel (disable auto-channel in the router's settings) — otherwise peers can't reach the master over ESP-NOW.</p>
 
-            <label for="wifi_pass">WiFi Password:</label>
-            <input type="password" id="wifi_pass" name="wifi_pass">
+            <div id="wifi-fields">
+                <label for="wifi_ssid">WiFi SSID:</label>
+                <input type="text" id="wifi_ssid" name="wifi_ssid" required>
 
-            <label for="api_token">API Token (Master only, optional):</label>
+                <label for="wifi_pass">WiFi Password:</label>
+                <input type="password" id="wifi_pass" name="wifi_pass">
+            </div>
+
+            <label for="api_token">API Token:</label>
             <input type="text" id="api_token" name="api_token">
             <p style="font-size: 0.9em; color: #666; margin: 6px 0 0 0;">Leave blank to allow open API access (no token required).</p>
 
             <div class="peer-config">
                 <h3 id="peer-title">Peer Configuration</h3>
                 <p id="peer-guidance" style="font-size: 0.9em; color: #666; margin: 10px 0;"></p>
-                <label for="peer1_node">Peer 1 Node ID:</label>
+                <label for="peer1_node" id="peer1-node-label">Peer 1 Node ID:</label>
                 <input type="number" id="peer1_node" name="peer1_node" min="1" max="3">
                 <label for="peer1_mac" id="peer1-mac-label">Peer 1 MAC:</label>
                 <input type="text" id="peer1_mac" name="peer1_mac" placeholder="AA:BB:CC:DD:EE:FF">
 
-                <label for="peer2_node">Peer 2 Node ID:</label>
-                <input type="number" id="peer2_node" name="peer2_node" min="1" max="3">
-                <label for="peer2_mac" id="peer2-mac-label">Peer 2 MAC:</label>
-                <input type="text" id="peer2_mac" name="peer2_mac" placeholder="AA:BB:CC:DD:EE:FF">
+                <div id="peer2-fields">
+                    <label for="peer2_node">Peer 2 Node ID:</label>
+                    <input type="number" id="peer2_node" name="peer2_node" min="1" max="3">
+                    <label for="peer2_mac" id="peer2-mac-label">Peer 2 MAC:</label>
+                    <input type="text" id="peer2_mac" name="peer2_mac" placeholder="AA:BB:CC:DD:EE:FF">
+                </div>
             </div>
 
             <button type="submit">Save & Reboot</button>
@@ -104,17 +112,27 @@ static const char PROVISIONING_HTML[] = R"rawliteral(
             const roleSelect = document.getElementById('role');
             const isMaster = roleSelect.value === '1';
             const guidanceDiv = document.getElementById('peer-guidance');
+            const peerTitle = document.getElementById('peer-title');
+            const peer1NodeLabel = document.getElementById('peer1-node-label');
             const peer1Label = document.getElementById('peer1-mac-label');
-            const peer2Label = document.getElementById('peer2-mac-label');
-            
+            const wifiFields = document.getElementById('wifi-fields');
+            const wifiSsidInput = document.getElementById('wifi_ssid');
+            const peer2Fields = document.getElementById('peer2-fields');
+
+            wifiFields.style.display = isMaster ? '' : 'none';
+            wifiSsidInput.required = isMaster;
+            peer2Fields.style.display = isMaster ? '' : 'none';
+
             if (isMaster) {
                 guidanceDiv.textContent = '✓ Master: Enter all other nodes (peers) that this master will communicate with via ESP-NOW.';
+                peerTitle.textContent = 'Peer Configuration';
+                peer1NodeLabel.textContent = 'Peer 1 Node ID:';
                 peer1Label.textContent = 'Peer 1 MAC (other device):';
-                peer2Label.textContent = 'Peer 2 MAC (other device):';
             } else {
-                guidanceDiv.textContent = '✓ Peer: Enter the Master node ID and MAC, and optionally other peer MACs you want to communicate with.';
-                peer1Label.textContent = 'Master/Peer 1 MAC:';
-                peer2Label.textContent = 'Peer 2 MAC (optional):';
+                guidanceDiv.textContent = '✓ Peer: no Wi-Fi needed — just enter the Master’s Node ID and MAC so this device can reach it over ESP-NOW.';
+                peerTitle.textContent = 'Master Configuration';
+                peer1NodeLabel.textContent = 'Master Node ID:';
+                peer1Label.textContent = 'Master MAC Address:';
             }
         }
 
@@ -126,10 +144,15 @@ static const char PROVISIONING_HTML[] = R"rawliteral(
 
         document.getElementById('prov-form').addEventListener('submit', function(e) {
             e.preventDefault();
+            const isMaster = document.getElementById('role').value === '1';
+            const masterOnlyFields = new Set(['wifi_ssid', 'wifi_pass', 'peer2_node', 'peer2_mac']);
             const formData = new FormData(e.target);
             const data = {};
-            const numericFields = new Set(['node_id', 'role', 'peer1_node', 'peer2_node']);
+            const numericFields = new Set(['node_id', 'role', 'wifi_channel', 'peer1_node', 'peer2_node']);
             formData.forEach((value, key) => {
+                if (!isMaster && masterOnlyFields.has(key)) {
+                    return;
+                }
                 if (key === 'api_token') {
                     // Send even when empty so backend can disable auth explicitly.
                     data[key] = value;
@@ -254,6 +277,9 @@ static esp_err_t handle_provisioning_submit(httpd_req_t *req) {
     item = cJSON_GetObjectItem(root, "api_token");
     if (cJSON_IsString(item)) strncpy(temp_cfg.api_token, item->valuestring, sizeof(temp_cfg.api_token) - 1);
 
+    item = cJSON_GetObjectItem(root, "wifi_channel");
+    if (cJSON_IsNumber(item)) temp_cfg.wifi_channel = (uint8_t)item->valueint;
+
     peer_entry_t peers[APP_MAX_PEERS] = {0};
     size_t peer_count = 0;
     for (size_t i = 1; i <= 2; ++i) {
@@ -303,8 +329,19 @@ static esp_err_t handle_provisioning_submit(httpd_req_t *req) {
 bool provisioning_needed(void) {
     app_runtime_config_t cfg;
     config_store_load(&cfg);
-    // If node_id is 0 (default) or WiFi SSID is the default, we need provisioning.
-    return (cfg.node_id == 0 || strcmp(cfg.wifi_ssid, APP_DEFAULT_WIFI_SSID) == 0);
+
+    if (cfg.provisioned) {
+        return false;
+    }
+
+    // Backward compat: devices provisioned before the "provisioned" flag existed
+    // (Peers included, since they used to be required to submit a real WiFi SSID
+    // too) already have a non-default node_id/SSID, so they're not stuck here.
+    if (cfg.node_id != 0 && strcmp(cfg.wifi_ssid, APP_DEFAULT_WIFI_SSID) != 0) {
+        return false;
+    }
+
+    return true;
 }
 
 esp_err_t provisioning_start(void) {
